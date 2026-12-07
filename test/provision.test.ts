@@ -5,15 +5,16 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   AGENT_ID,
-  entryMatchesCurrent,
+  DIALECT_ID,
   findManagedAgent,
   hasLegacyEntry,
-  managedAgentEntry,
   parseCustomAgentsSetting,
+  PROVIDER_ID,
+  providerDeclaration,
   removeLegacyEntry,
+  removeManagedAgent,
   resolveDroidBinary,
   serializeCustomAgentsSetting,
-  upsertManagedAgent,
 } from "../lib/provision.ts";
 
 function fixture() {
@@ -26,7 +27,7 @@ function fixture() {
   return { root, droid, configPath: join(root, "config.json") };
 }
 
-// Mirrors provider-acp's permissionCli rule: every listed mode needs >= 1 flag.
+// Mirrors the ACP launch spec's permissionCli rule: every listed mode needs >= 1 flag.
 function permissionCliIsAccepted(permissionCli: Record<string, unknown>): boolean {
   return Object.entries(permissionCli).every(
     ([key, value]) =>
@@ -40,26 +41,27 @@ test("resolves Droid from PATH", () => {
   assert.equal(resolveDroidBinary({ PATH: join(root, "bin") }, root, "linux"), droid);
 });
 
-test("managed entry uses native ACP model discovery and reasoning", () => {
-  const entry = managedAgentEntry("/tmp/droid");
-  assert.deepEqual(entry.args, ["exec", "--output-format", "acp"]);
-  assert.equal("modelCli" in entry, false);
-  assert.equal("logo" in entry, false);
-  assert.deepEqual(entry.permissionCli, {
+test("declares acp-factory-droid on the plugin's own ACP bridge and Droid dialect", () => {
+  const declaration = providerDeclaration("/tmp/droid");
+  assert.equal(declaration.id, "acp-factory-droid");
+  assert.equal(declaration.id, PROVIDER_ID);
+  assert.equal(declaration.experimental_bridgeOptions.acpDialect, DIALECT_ID);
+  const launch = declaration.experimental_bridgeOptions.acpLaunchSpec;
+  assert.equal(launch.command, "/tmp/droid");
+  assert.deepEqual(launch.args, ["exec", "--output-format", "acp"]);
+  assert.equal("modelCli" in launch, false);
+  // No hard-coded ladder: each model's levels come from Droid over ACP.
+  assert.equal("nativeReasoning" in launch, false);
+  assert.deepEqual(launch.permissionCli, {
     workspaceWrite: ["--auto", "medium"],
     full: ["--auto", "high"],
   });
-  assert.deepEqual(entry.nativeReasoning, {
-    configId: "reasoning_effort",
-    supportedLevels: ["none", "low", "medium", "high", "xhigh", "max"],
-    levelValues: { none: "off" },
-    defaultLevel: "high",
-  });
+  assert.deepEqual(declaration.capabilities.permissionModes, ["accept-edits", "full"]);
 });
 
-test("managed entry never lists a permission mode with zero flags", () => {
-  const entry = managedAgentEntry("/tmp/droid");
-  assert.equal(permissionCliIsAccepted(entry.permissionCli as Record<string, unknown>), true);
+test("declaration never lists a permission mode with zero flags", () => {
+  const launch = providerDeclaration("/tmp/droid").experimental_bridgeOptions.acpLaunchSpec;
+  assert.equal(permissionCliIsAccepted(launch.permissionCli as Record<string, unknown>), true);
   assert.equal(permissionCliIsAccepted({ readonly: [] }), false);
 });
 
@@ -78,51 +80,17 @@ test("serializes an empty list back to the setting default", () => {
   assert.deepEqual(JSON.parse(serializeCustomAgentsSetting([{ id: "a" }])), [{ id: "a" }]);
 });
 
-test("upsert adds the managed agent next to other agents and is idempotent", () => {
-  const { droid } = fixture();
+test("migration removes only the old customAgents entry", () => {
   const other = { id: "other", displayName: "Other", command: "other" };
-  const first = upsertManagedAgent([other], droid);
-  assert.equal(first.changed, true);
-  assert.equal(first.agents.length, 2);
-  assert.deepEqual(first.agents[0], other);
-  assert.equal(findManagedAgent(first.agents)?.command, droid);
-  const second = upsertManagedAgent(first.agents, droid);
-  assert.equal(second.changed, false);
-  assert.deepEqual(second.agents, first.agents);
-});
-
-test("upsert repairs managed fields while preserving unknown fields", () => {
-  const { droid } = fixture();
-  const stale = {
-    id: AGENT_ID,
-    displayName: "Old",
-    command: "old",
-    note: "keep",
-    permissionCli: { readonly: [], workspaceWrite: ["--auto", "medium"], full: ["--auto", "high"] },
-  };
-  const result = upsertManagedAgent([stale], droid);
+  const old = { id: AGENT_ID, displayName: "Factory Droid", command: "/old/droid", nativeReasoning: {} };
+  const result = removeManagedAgent([other, old]);
   assert.equal(result.changed, true);
-  const entry = findManagedAgent(result.agents)!;
-  assert.equal(entry.displayName, "Factory Droid");
-  assert.equal(entry.command, droid);
-  assert.equal(entry.note, "keep");
-  assert.deepEqual(entry.permissionCli, { workspaceWrite: ["--auto", "medium"], full: ["--auto", "high"] });
-});
-
-test("entryMatchesCurrent detects stale managed fields", () => {
-  const { droid } = fixture();
-  assert.equal(entryMatchesCurrent(undefined, droid), false);
-  const current = managedAgentEntry(droid);
-  assert.equal(entryMatchesCurrent(current, droid), true);
-  assert.equal(entryMatchesCurrent({ ...current, command: "/elsewhere/droid" }, droid), false);
-  const withEmptyReadonly = {
-    ...current,
-    permissionCli: { readonly: [], ...(current.permissionCli as Record<string, unknown>) },
-  };
-  assert.equal(entryMatchesCurrent(withEmptyReadonly, droid), false);
-  const missingPermissionCli = { ...current };
-  delete missingPermissionCli.permissionCli;
-  assert.equal(entryMatchesCurrent(missingPermissionCli, droid), false);
+  assert.deepEqual(result.agents, [other]);
+  assert.equal(findManagedAgent(result.agents), undefined);
+  assert.equal(serializeCustomAgentsSetting(removeManagedAgent([old]).agents), "");
+  const again = removeManagedAgent(result.agents);
+  assert.equal(again.changed, false);
+  assert.deepEqual(again.agents, [other]);
 });
 
 test("legacy entry is removed from config.json without touching other config", () => {

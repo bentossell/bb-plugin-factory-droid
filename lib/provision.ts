@@ -17,6 +17,8 @@ export const PROVIDER_ID = `acp-${AGENT_ID}`;
 // The builtin bb plugin that owns ACP providers and the "customAgents" setting.
 export const ACP_PLUGIN_ID = "provider-acp";
 export const CUSTOM_AGENTS_SETTING = "customAgents";
+// The ACP dialect host.ts registers to read Droid's per-model reasoning levels.
+export const DIALECT_ID = "factory-droid";
 
 export interface CustomAgent extends Record<string, unknown> {
   id?: unknown;
@@ -60,26 +62,54 @@ export function assertDroidExecutable(droidBinary: string): void {
 // - "full" bypasses approvals -> --auto high (droid keeps its hard safety checks)
 // - read-only contexts send no flags because droid exec defaults to read-only.
 //   There is deliberately no "readonly" key: bb's permissionCli schema requires
-//   at least one flag per listed mode and drops the whole agent otherwise.
-//
-// The entry must satisfy provider-acp's strict customAgents schema, so it
-// carries no "logo"; app.tsx supplies the provider icon instead.
-export function managedAgentEntry(droidBinary: string): CustomAgent {
+//   at least one flag per listed mode.
+export const PERMISSION_CLI = {
+  workspaceWrite: ["--auto", "medium"],
+  full: ["--auto", "high"],
+};
+
+// Droid's reasoning levels across its models. Each model's own subset comes
+// from Droid over ACP (lib/reasoning.ts); this ladder is only bb's fallback
+// for a model Droid did not describe.
+export const REASONING_LEVELS = ["none", "low", "medium", "high", "xhigh", "max"] as const;
+
+// The provider this plugin registers with bb. Its bridge is the ACP bridge
+// re-exported by host.ts, which also registers the Droid dialect named here.
+export function providerDeclaration(droidBinary: string) {
   return {
-    id: AGENT_ID,
+    id: PROVIDER_ID,
     displayName: "Factory Droid",
-    command: droidBinary,
-    args: ["exec", "--output-format", "acp"],
-    permissionCli: {
-      workspaceWrite: ["--auto", "medium"],
-      full: ["--auto", "high"],
+    family: "acp",
+    icon: "Bot",
+    strings: {
+      signInHint: "Run `droid` on the machine to sign in.",
+      expiredHint: "Your Factory Droid session expired. Run `droid`, then reload.",
+      installUrl: "https://docs.factory.ai/droid-cli/quickstart",
     },
-    nativeReasoning: {
-      configId: "reasoning_effort",
-      supportedLevels: ["none", "low", "medium", "high", "xhigh", "max"],
-      levelValues: { none: "off" },
-      defaultLevel: "high",
+    experimental_visibility: "always" as const,
+    experimental_bridgeOptions: {
+      acpDialect: DIALECT_ID,
+      acpLaunchSpec: {
+        displayName: "Factory Droid",
+        command: droidBinary,
+        args: ["exec", "--output-format", "acp"],
+        env: {},
+        permissionCli: PERMISSION_CLI,
+      },
     },
+    models: { scope: "host" as const },
+    maintenance: { health: true, usage: false, installation: false },
+    capabilities: {
+      supportsServiceTier: false,
+      supportsNativeUserQuestion: false,
+      supportsManualCompaction: false,
+      supportsThreadArchive: false,
+      supportsThreadRename: false,
+      fork: "none" as const,
+      permissionModes: ["accept-edits", "full"] as ("accept-edits" | "full")[],
+      reasoningLevels: [...REASONING_LEVELS],
+    },
+    composerActions: [],
   };
 }
 
@@ -114,41 +144,12 @@ export function findManagedAgent(agents: CustomAgent[]): CustomAgent | undefined
   return agents.find((agent) => agent?.id === AGENT_ID);
 }
 
-// Adds or refreshes the managed entry and leaves every other agent untouched.
-export function upsertManagedAgent(
-  agents: CustomAgent[],
-  droidBinary: string,
-): { agents: CustomAgent[]; changed: boolean; message: string } {
-  const entry = managedAgentEntry(droidBinary);
-  const next = [...agents];
-  const index = next.findIndex((agent) => agent?.id === AGENT_ID);
-  if (index < 0) {
-    next.push(entry);
-    return { agents: next, changed: true, message: `added custom ACP agent ${AGENT_ID} (${PROVIDER_ID})` };
-  }
-  const updated = { ...next[index], ...entry };
-  const changed = JSON.stringify(updated) !== JSON.stringify(next[index]);
-  next[index] = updated;
-  return {
-    agents: next,
-    changed,
-    message: changed
-      ? `updated custom ACP agent ${AGENT_ID}`
-      : `custom ACP agent ${AGENT_ID} already up to date`,
-  };
-}
-
-// True when every managed field in the stored entry already matches the
-// current shape, so self-repair has nothing to do.
-export function entryMatchesCurrent(
-  stored: CustomAgent | undefined,
-  droidBinary: string,
-): boolean {
-  if (!stored) return false;
-  const expected = managedAgentEntry(droidBinary);
-  return Object.keys(expected).every(
-    (key) => JSON.stringify(stored[key]) === JSON.stringify(expected[key]),
-  );
+// Releases 0.2.0 and 0.2.1 registered Droid through provider-acp's customAgents
+// setting. This plugin now registers the provider itself, so that entry is
+// removed; every other agent in the setting is kept.
+export function removeManagedAgent(agents: CustomAgent[]): { agents: CustomAgent[]; changed: boolean } {
+  const remaining = agents.filter((agent) => agent?.id !== AGENT_ID);
+  return { agents: remaining, changed: remaining.length !== agents.length };
 }
 
 function readConfig(configPath: string): Record<string, unknown> {
@@ -181,9 +182,9 @@ export function hasLegacyEntry(configPath: string): boolean {
   }
 }
 
-// Earlier releases wrote the agent into the deprecated customAcpAgents array
-// in config.json. bb's config validator rejects that shape now, so the entry
-// is removed once the setting owns it. Other agents in the array are kept.
+// Releases before 0.2.1 wrote the agent into the deprecated customAcpAgents
+// array in config.json. bb's config validator rejects that shape now, so the
+// entry is removed. Other agents in the array are kept.
 export function removeLegacyEntry(configPath: string): boolean {
   const config = readConfig(configPath);
   if (!Array.isArray(config.customAcpAgents)) return false;
