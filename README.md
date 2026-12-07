@@ -28,7 +28,7 @@ bb factory-droid setup
 
 The plugin also registers the provider on every bb start, using the droid binary it finds then, so a binary that moved (for example after a Homebrew upgrade) is picked up. Nothing is registered when droid is not installed.
 
-Upgrading from an earlier version is automatic. Versions 0.2.0 and 0.2.1 registered Droid through the `customAgents` setting of bb's builtin `provider-acp` plugin, and versions before 0.2.1 used the deprecated `customAcpAgents` array in `config.json`. On start (and on `setup`) the plugin removes its own entry from both and registers the provider itself. Other agents in either place are left alone. The provider id stays `acp-factory-droid`, so existing threads and project defaults keep working.
+Version 0.3.0 needs bb 0.51 or newer, so installs that track `^0.2.0` stay on 0.2.1 until you install this repository again. After that, moving off the old registration is automatic. Versions 0.2.0 and 0.2.1 registered Droid through the `customAgents` setting of bb's builtin `provider-acp` plugin, and versions before 0.2.1 used the deprecated `customAcpAgents` array in `config.json`. On start (and on `setup`) the plugin removes its own entry from both and registers the provider itself. Other agents in either place are left alone. The provider id stays `acp-factory-droid`, so existing threads and project defaults keep working.
 
 bb's permission mode picker controls droid's autonomy tiers:
 
