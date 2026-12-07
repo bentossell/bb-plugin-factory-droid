@@ -1,22 +1,25 @@
 {
   "name": "bb-plugin-factory-droid",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "type": "module",
   "engines": {
-    "bb": ">=0.41",
-    "bbPluginSdk": ">=0.4.87"
+    "bb": ">=0.51",
+    "bbPluginSdk": ">=0.6.216"
   },
   "bb": {
     "name": "Factory Droid",
-    "description": "Registers Factory Droid as a native ACP provider in bb, with model and reasoning controls.",
+    "description": "Registers Factory Droid as a bb agent provider over ACP, with each model's own reasoning levels.",
     "branding": {
       "icon": "Bot"
     },
     "server": "./server.ts",
-    "app": "./app.tsx"
+    "app": "./app.tsx",
+    "host": "./host.ts"
+  },
+  "dependencies": {
+    "@get-bb/plugin-sdk": "0.6.216"
   },
   "devDependencies": {
-    "@get-bb/plugin-sdk": "0.4.87",
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
